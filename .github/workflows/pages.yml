@@ -1,0 +1,70 @@
+name: Publish Reviewed Demos
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the reviewed export
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify the allowlist and prepare the public artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          public_files=(
+            .nojekyll
+            Dominion-OS-Business-Demo.html
+            Dominion-OS-Business-Politics-Demos.html
+            Dominion-OS-Politics-Demo.html
+            README.md
+            SHA256SUMS
+            index.html
+          )
+          repo_files=("${public_files[@]}" .github/workflows/pages.yml)
+          printf '%s\n' "${repo_files[@]}" | LC_ALL=C sort > "$RUNNER_TEMP/expected-demo-files"
+          git ls-files | LC_ALL=C sort > "$RUNNER_TEMP/actual-demo-files"
+          diff -u "$RUNNER_TEMP/expected-demo-files" "$RUNNER_TEMP/actual-demo-files"
+          for file in "${repo_files[@]}"; do
+            test -f "$file" && test ! -L "$file"
+          done
+          sha256sum --strict --check SHA256SUMS
+          artifact_dir="$RUNNER_TEMP/public-demo-artifact"
+          mkdir "$artifact_dir"
+          for file in "${public_files[@]}"; do
+            install -m 0644 "$file" "$artifact_dir/$file"
+          done
+
+      - name: Upload only the public artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/public-demo-artifact
+          include-hidden-files: true
+          retention-days: 1
+
+  deploy:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy the verified public artifact
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
